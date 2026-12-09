@@ -21,10 +21,8 @@ docker build -t koji-playground .
 docker run --security-opt seccomp=unconfined -p 8080:8080 koji-playground
 ```
 
-The container is not needed: on a machine of its own, the server can run as a service, from the
-executable `kojic build src/server.kj` makes, beside `sandbox/` and `static/`. The container keeps
-the files of the machine out of the programs' sight, which a service has to do some other way (a
-user of its own that can read nothing else).
+The container is not needed: on a machine of its own, the server runs as a service (see
+[Deploying](#deploying)).
 
 ## What is here
 
@@ -34,6 +32,7 @@ user of its own that can read nothing else).
 | `src/server.kj`     | Starts it.                                                                    |
 | `sandbox/run.sh`    | Compiles or runs one program, with limits and without network.                |
 | `static/`           | The page: the editor, the examples and the link to share.                     |
+| `deploy/`           | The service of systemd, its installer and Caddy, for a machine of its own.    |
 | `Dockerfile`        | The server, a release of Koji (`KOJI_VERSION`) and the sandbox, in one image. |
 
 `POST /run` takes `{"code": "..."}` and answers with the step it reached (`compile` or `run`), its
@@ -89,6 +88,43 @@ host starts containers on demand.
 On a machine of a fixed size, the runs wait for each other instead of taking more of it: as many
 run at once as `PLAYGROUND_RUNS` says (one for each processor is a good start), as many more wait
 in the order they came as `PLAYGROUND_QUEUE` says, and any more are told to try again.
+
+## Deploying
+
+On a machine of its own, as the Always Free ARM machine of Oracle (2 processors, 12 GB), with
+Ubuntu 24.04:
+
+1. Let the machine take HTTPS: open TCP 80 and 443 in the security list of its subnet, and on the
+   machine (Oracle's Ubuntu lets only SSH in):
+
+    ```sh
+    sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+    sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+    sudo netfilter-persistent save
+    ```
+
+    Port 8080, the server's, stays closed: Caddy passes the requests to it.
+
+2. Point the address (`play.koji-lang.dev`) at the public IP of the machine, with an A record.
+
+3. Install Caddy, the playground and the service:
+
+    ```sh
+    sudo apt-get install -y caddy git
+    git clone https://github.com/koji-language/koji-playground
+    cd koji-playground
+    sudo deploy/install.sh 0.4.0
+    sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
+    sudo systemctl reload caddy
+    ```
+
+`deploy/install.sh` puts the release of Koji (checked against its `SHA256SUMS`) in `/opt/koji`, the
+server in `/opt/koji-playground`, and starts the service `koji-playground`, as a user of its own that
+owns nothing. systemd hides from it and its programs the homes, the devices and the `/tmp` of the
+machine, and lets them write nowhere but a `/tmp` of their own (`deploy/koji-playground.service`).
+
+To update, after a release of Koji or a change here: `git pull` and `sudo deploy/install.sh` with
+the version. The logs: `journalctl -u koji-playground`.
 
 ## License
 
