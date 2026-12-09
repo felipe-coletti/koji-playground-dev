@@ -1,0 +1,70 @@
+# Tests the server with the last release of Koji, then builds the image with that release and runs a
+# program through it. Deploying is not here yet: it waits on the choice of a host.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The last release of Koji
+        id: koji
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The last release, previews included (gh release view leaves them out).
+          tag=$(gh release list --repo koji-language/koji --limit 1 --json tagName --jq '.[0].tagName')
+          echo "Koji $tag"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          gh release download "$tag" --repo koji-language/koji --pattern "koji-*-linux-x64.tar.gz" --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP"/koji-*-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/koji-${tag#v}-linux-x64" >> "$GITHUB_PATH"
+
+      # Ubuntu 24.04 lets only some programs make user namespaces (AppArmor); the sandbox needs to.
+      - name: User namespaces for the sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Tests
+        run: kojic test src
+
+      - name: Formatted
+        run: kojic fmt --check src static/examples
+
+      - name: The examples run
+        run: |
+          for example in static/examples/*.kj; do
+              echo "== $example"
+              kojic run "$example"
+          done
+
+      - name: The image
+        run: docker build --build-arg KOJI_VERSION=${{ steps.koji.outputs.version }} -t koji-playground .
+
+      - name: A program through the image
+        run: |
+          docker run -d --name playground --security-opt seccomp=unconfined -p 8080:8080 koji-playground
+          for attempt in $(seq 1 30); do
+              curl -sf http://localhost:8080/health && break
+              sleep 1
+          done
+          answer=$(curl -sf -X POST http://localhost:8080/run -d '{"code": "print(6 * 7)"}')
+          echo "$answer"
+          test "$(echo "$answer" | jq -r .stdout)" = "42"
+
+      - name: The log of the server
+        if: always()
+        run: docker logs playground || true

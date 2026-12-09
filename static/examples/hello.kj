@@ -1,0 +1,7 @@
+// Write a program here and press Run (or Ctrl+Enter).
+
+immut greetings = ['Hello, world!', 'Olá, mundo!', 'Hola, mundo!', 'Bonjour, le monde !', 'こんにちは、世界！']
+
+for greeting in greetings {
+    print(greeting)
+}

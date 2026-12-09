@@ -1,0 +1,18 @@
+// Errors are values: a function that can fail gives a `Result`, and `?` passes an error on.
+function average(texts: string[]): Result[decimal, ParseError] {
+    mut sum: decimal = 0
+
+    for text in texts {
+        sum += decimal(int(text)?)
+    }
+
+    return Ok(sum / decimal(texts.length()))
+}
+
+print(average(['4', '8', '15'])) // Ok(9)
+print(average(['4', 'eight'])) // Err(InvalidNumber('eight'))
+
+match (average(['16', '23', '42'])) {
+    Ok(value) => print(`The average is ${value}`)
+    Err(error) => print(`Not a number: ${error}`)
+}

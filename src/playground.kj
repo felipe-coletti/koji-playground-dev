@@ -1,0 +1,487 @@
+// The playground of Koji: what its server answers. A page (static/) where a program is written,
+// and `POST /run`, which compiles it and runs it in a directory of its own, with the limits of
+// sandbox/run.sh, and answers with what it printed.
+
+import file
+import http
+import json
+import path
+import system
+import task
+
+// How the server runs, from its environment.
+export type Settings = {
+    // PORT (8080): the port it listens on.
+    port: int
+    // KOJIC (kojic): the compiler.
+    kojic: string
+    // PLAYGROUND_SANDBOX (sandbox/run.sh): the script that compiles and runs with limits.
+    sandbox: string
+    // PLAYGROUND_STATIC (static): the files of the page.
+    pages: string
+    // PLAYGROUND_WORK (/tmp/koji-playground): where the directories of the runs are made.
+    work: string
+    // PLAYGROUND_ORIGIN (none): a site whose pages may call `/run` (CORS), as when the page is
+    // served from another address.
+    origin: string
+    // PLAYGROUND_RUNS (2): the runs at the same time, at most; another one is told to try later.
+    most: int
+    // PLAYGROUND_SECONDS (10): the seconds a program may run.
+    seconds: int
+    // PLAYGROUND_NETWORK (sandbox): who keeps programs off the network, the sandbox (with a user
+    // namespace) or the host (which gives the machine no network out).
+    network: string
+}
+
+// The most characters of a program, and of each output given back.
+immut codeLimit = 65536
+immut outputLimit = 65536
+
+export function settings(): Settings {
+    return {
+        port: number('PORT', 8080),
+        kojic: setting('KOJIC', 'kojic'),
+        sandbox: setting('PLAYGROUND_SANDBOX', 'sandbox/run.sh'),
+        pages: setting('PLAYGROUND_STATIC', 'static'),
+        work: setting('PLAYGROUND_WORK', '/tmp/koji-playground'),
+        origin: setting('PLAYGROUND_ORIGIN', ''),
+        most: number('PLAYGROUND_RUNS', 2),
+        seconds: number('PLAYGROUND_SECONDS', 10),
+        network: setting('PLAYGROUND_NETWORK', 'sandbox'),
+    }
+}
+
+// Whether the sandbox can work with these settings: the server checks before it serves, so that a
+// machine where programs would reach the network never runs one.
+export function checked(given: Settings): Result[void, string] {
+    match (step(given, 'check', '.')) {
+        Ok(_) => return Ok()
+        Err(message) => return Err(message)
+    }
+}
+
+function setting(name: string, otherwise: string): string {
+    return match (system.env(name)) {
+        Some(value) => if (value == '') { otherwise } else { value }
+        None => otherwise
+    }
+}
+
+function number(name: string, otherwise: int): int {
+    return match (int(setting(name, ''))) {
+        Ok(value) => if (value > 0) { value } else { otherwise }
+        Err(_) => otherwise
+    }
+}
+
+// The answer to a request.
+export function handle(given: Settings, request: http.Request): http.Response {
+    if (request.path == '/run') {
+        if (request.method == 'OPTIONS') { return allowed(given, { status: 204, body: '', headers: [:] }) }
+
+        if (request.method != 'POST') { return problem(405, 'use POST') }
+
+        return allowed(given, run(given, request.body))
+    }
+
+    if (request.method != 'GET' and request.method != 'HEAD') { return problem(405, 'use GET') }
+
+    if (request.path == '/health') { return http.text(200, 'ok') }
+
+    return page(given, request.path)
+}
+
+// The headers of CORS, when a site is allowed.
+function allowed(given: Settings, response: http.Response): http.Response {
+    if (given.origin == '') { return response }
+
+    mut answered = response
+    answered.headers['access-control-allow-origin'] = given.origin
+    answered.headers['access-control-allow-methods'] = 'POST, OPTIONS'
+    answered.headers['access-control-allow-headers'] = 'content-type'
+    answered.headers['vary'] = 'origin'
+    return answered
+}
+
+// An error, as JSON: `{"error": "..."}`.
+function problem(status: int, message: string): http.Response {
+    immut fields: json.JsonObject = ['error': json.String(message)]
+    return http.json(status, json.stringify(json.Object(fields)))
+}
+
+// The files of the page: the page, its style, its script, its icon, and the examples.
+function page(given: Settings, target: string): http.Response {
+    immut name = if (target == '/') { 'index.html' } else { target.replace('/', '') }
+
+    immut kind = match (fileKind(target)) {
+        Some(found) => found
+        None => return problem(404, 'not found')
+    }
+
+    immut where = if (target.startsWith('/examples/')) { path.join(path.join(given.pages, 'examples'), target.replace('/examples/', '')) } else { path.join(given.pages, name) }
+
+    match (contentOf(where)) {
+        Some(content) => return { status: 200, body: content, headers: ['content-type': kind, 'x-content-type-options': 'nosniff'] }
+        None => return problem(404, 'not found')
+    }
+}
+
+// The type of a file of the page, or none for a path that is not one: only the files named here
+// and the examples (`/examples/hello.kj`), whose names have letters, digits and `-` only.
+function fileKind(target: string): Option[string] {
+    match (target) {
+        '/' => return Some('text/html; charset=utf-8')
+        '/index.html' => return Some('text/html; charset=utf-8')
+        '/style.css' => return Some('text/css; charset=utf-8')
+        '/playground.js' => return Some('text/javascript; charset=utf-8')
+        '/favicon.svg' => return Some('image/svg+xml')
+        _ => {}
+    }
+
+    if (not target.startsWith('/examples/') or not target.endsWith('.kj')) { return None }
+
+    immut stem = target.replace('/examples/', '').replace('.kj', '')
+
+    if (stem == '') { return None }
+
+    for c in stem.chars() {
+        if (not (string(c).isAlphaNumeric() or string(c) == '-')) { return None }
+    }
+
+    return Some('text/plain; charset=utf-8')
+}
+
+// The text of a file, or none.
+function contentOf(where: string): Option[string] {
+    match (file.open(where, file.Read)) {
+        Ok(opened) => match (opened.read()) {
+            Ok(text) => return Some(text)
+            Err(_) => return None
+        }
+        Err(_) => return None
+    }
+}
+
+// What a run gives back: the step it reached (`compile` or `run`), its exit code, what it wrote,
+// whether its time ran out and whether what it wrote was cut.
+type Ran = {
+    step: string
+    status: int
+    stdout: string
+    stderr: string
+    timedOut: boolean
+    cut: boolean
+}
+
+// The runs going on.
+immut running = task.shared(0)
+// The runs made, which name their directories.
+immut made = task.shared(0)
+
+// `POST /run` with `{"code": "..."}`: the program compiled, then run when it compiles.
+function run(given: Settings, body: string): http.Response {
+    immut code = match (codeOf(body)) {
+        Ok(found) => found
+        Err(message) => return problem(400, message)
+    }
+
+    if (code.length() > codeLimit) { return problem(413, `a program has at most ${codeLimit} characters`) }
+
+    // A place among the runs, or an answer to try again.
+    immut now = running.acquire('run')
+
+    if (now >= given.most) {
+        running.release(now)
+        return problem(503, 'the playground is busy: try again in a moment')
+    }
+
+    running.release(now + 1)
+    immut ran = compiledAndRun(given, code)
+    running.update((count) => count - 1)
+
+    return match (ran) {
+        Ok(result) => http.json(200, answer(result))
+        Err(message) => problem(500, message)
+    }
+}
+
+// The program of a request: its field `code`.
+function codeOf(body: string): Result[string, string] {
+    immut value = match (json.parse(body)) {
+        Ok(parsed) => parsed
+        Err(error) => return Err(`the request is not JSON: ${error}`)
+    }
+
+    match (json.get(value, 'code')) {
+        Some(field) => match (json.asString(field)) {
+            Some(code) => return Ok(code)
+            None => return Err('the field "code" is not a string')
+        }
+        None => return Err('the request has no field "code"')
+    }
+}
+
+// Compiles the program in a new directory, runs it when it compiles, and removes the directory.
+function compiledAndRun(given: Settings, code: string): Result[Ran, string] {
+    immut number = made.update((count) => count + 1)
+    immut directory = path.join(given.work, `run-${number}`)
+    removeAll(directory)
+
+    match (file.createDir(given.work)) {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+
+    match (file.createDir(directory)) {
+        Ok(_) => {}
+        Err(error) => return Err(`the server cannot make a directory for the run: ${error}`)
+    }
+
+    immut ran = steps(given, directory, code)
+    removeAll(directory)
+    return ran
+}
+
+function steps(given: Settings, directory: string, code: string): Result[Ran, string] {
+    match (written(path.join(directory, 'main.kj'), code)) {
+        Ok(_) => {}
+        Err(message) => return Err(message)
+    }
+
+    immut compiled = match (step(given, 'compile', directory)) {
+        Ok(status) => status
+        Err(message) => return Err(message)
+    }
+
+    if (compiled != 0) {
+        immut output = capped(path.join(directory, 'compile.out'))
+        return Ok({ step: 'compile', status: compiled, stdout: '', stderr: output.text, timedOut: timedOut(compiled), cut: output.cut or compiled == 153 })
+    }
+
+    immut status = match (step(given, 'run', directory)) {
+        Ok(found) => found
+        Err(message) => return Err(message)
+    }
+
+    immut stdout = capped(path.join(directory, 'stdout'))
+    immut stderr = capped(path.join(directory, 'stderr'))
+    return Ok({ step: 'run', status: status, stdout: stdout.text, stderr: stderr.text, timedOut: timedOut(status), cut: stdout.cut or stderr.cut or status == 153 })
+}
+
+// The exit codes of `timeout` when the time ran out: 124, or 137 when it had to kill.
+function timedOut(status: int): boolean {
+    return status == 124 or status == 137
+}
+
+// One step of sandbox/run.sh in the directory: its exit code. It sees no variable of the server
+// but those it needs. What the step writes goes to files, so anything on the stderr of the script
+// is the sandbox saying it cannot work.
+function step(given: Settings, name: string, directory: string): Result[int, string] {
+    immut environment = ['PATH': setting('PATH', '/usr/bin:/bin'), 'KOJIC': given.kojic, 'LANG': 'C.UTF-8', 'RUN_SECONDS': `${given.seconds}`, 'NETWORK': given.network]
+    immut command: system.Command = { program: given.sandbox, args: [name, directory], input: '', directory: '', environment: environment, cleared: true }
+
+    immut output = match (command.output()) {
+        Ok(found) => found
+        Err(error) => return Err(`the server cannot run ${given.sandbox}: ${error}`)
+    }
+
+    if (output.stderr != '') { return Err(output.stderr.trim()) }
+
+    return Ok(output.status)
+}
+
+function written(where: string, text: string): Result[void, string] {
+    match (file.open(where, file.Write)) {
+        Ok(opened) => match (opened.write(text)) {
+            Ok(_) => return Ok()
+            Err(error) => return Err(`the server cannot write the program: ${error}`)
+        }
+        Err(error) => return Err(`the server cannot write the program: ${error}`)
+    }
+}
+
+// The text of a file, cut to `outputLimit` characters (an absent file is empty).
+type Capped = {
+    text: string
+    cut: boolean
+}
+
+function capped(where: string): Capped {
+    immut text = match (contentOf(where)) {
+        Some(found) => found
+        None => ''
+    }
+
+    if (text.length() <= outputLimit) { return { text: text, cut: false } }
+
+    immut chars = text.chars()
+    mut kept = ''
+
+    for i in range(outputLimit) {
+        kept += string(chars[i])
+    }
+
+    return { text: kept, cut: true }
+}
+
+// The answer of a run, as JSON.
+function answer(ran: Ran): string {
+    immut fields: json.JsonObject = [
+        'step': json.String(ran.step),
+        'status': json.Int(ran.status),
+        'stdout': json.String(ran.stdout),
+        'stderr': json.String(ran.stderr),
+        'timedOut': json.Bool(ran.timedOut),
+        'cut': json.Bool(ran.cut),
+    ]
+    return json.stringify(json.Object(fields))
+}
+
+// Removes a file, or a directory and all it holds; nothing when there is none. A link is removed,
+// never followed.
+function removeAll(target: string) {
+    match (file.remove(target)) {
+        Ok(_) => return
+        Err(_) => {}
+    }
+
+    match (file.list(target)) {
+        Ok(names) => {
+            for name in names {
+                removeAll(path.join(target, name))
+            }
+
+            match (file.removeDir(target)) {
+                Ok(_) => {}
+                Err(_) => {}
+            }
+        }
+        Err(_) => {}
+    }
+}
+
+// The tests run from the root of the repository, with kojic on the PATH (or KOJIC).
+
+function testSettings(): Settings {
+    mut given = settings()
+    given.work = '/tmp/koji-playground-test'
+    given.seconds = 2
+    given.most = 8
+    return given
+}
+
+function request(method: string, target: string, body: string): http.Request {
+    return { method: method, path: target, query: [:], headers: [:], body: body }
+}
+
+// The fields of the answer to a run of `code`.
+function ranAs(code: string): json.JsonObject {
+    immut body = json.stringify(json.Object(['code': json.String(code)]))
+    immut response = handle(testSettings(), request('POST', '/run', body))
+    assert(response.status == 200, response.body)
+
+    return match (json.parse(response.body)) {
+        Ok(Object(fields)) => fields
+        _ => panic(`not an object: ${response.body}`)
+    }
+}
+
+function text(fields: json.JsonObject, name: string): string {
+    return match (fields.get(name)) {
+        Some(String(value)) => value
+        _ => panic(`no text ${name}`)
+    }
+}
+
+function integer(fields: json.JsonObject, name: string): int {
+    return match (fields.get(name)) {
+        Some(Int(value)) => value
+        _ => panic(`no number ${name}`)
+    }
+}
+
+function flag(fields: json.JsonObject, name: string): boolean {
+    return match (fields.get(name)) {
+        Some(Bool(value)) => value
+        _ => panic(`no flag ${name}`)
+    }
+}
+
+test 'a program runs' {
+    immut fields = ranAs("import task\n\nprint('Hello, Koji!')\nprint(task.all([() => 1, () => 2]))\n")
+    assert(text(fields, 'step') == 'run')
+    assert(integer(fields, 'status') == 0)
+    assert(text(fields, 'stdout') == 'Hello, Koji!\n[1, 2]\n', text(fields, 'stdout'))
+    assert(not flag(fields, 'timedOut') and not flag(fields, 'cut'))
+}
+
+test 'errors of the compiler come back' {
+    immut fields = ranAs("immut x: int = 'text'\nprint(x)\n")
+    assert(text(fields, 'step') == 'compile')
+    assert(integer(fields, 'status') != 0)
+    assert(text(fields, 'stderr').startsWith('type error: main.kj:1'), text(fields, 'stderr'))
+}
+
+test 'a panic comes back' {
+    immut fields = ranAs("print('before')\npanic('stop')\n")
+    assert(text(fields, 'step') == 'run')
+    assert(integer(fields, 'status') == 1)
+    assert(text(fields, 'stdout') == 'before\n')
+    assert(text(fields, 'stderr') == 'panic: main.kj:2: stop\n', text(fields, 'stderr'))
+}
+
+test 'a program that does not end is stopped' {
+    immut fields = ranAs('mut n = 0\n\nwhile (true) {\n    n = (n + 1) % 7\n}\n')
+    assert(flag(fields, 'timedOut'))
+}
+
+test 'a program that writes too much is cut' {
+    immut fields = ranAs("immut line = 'x' * 1000\n\nfor _ in range(5000) {\n    print(line)\n}\n")
+    assert(flag(fields, 'cut'))
+    assert(text(fields, 'stdout').length() == outputLimit)
+}
+
+test 'bad requests' {
+    immut given = testSettings()
+    assert(handle(given, request('POST', '/run', 'not json')).status == 400)
+    assert(handle(given, request('POST', '/run', '{"program": "print(1)"}')).status == 400)
+    assert(handle(given, request('POST', '/run', '{"code": 1}')).status == 400)
+    assert(handle(given, request('GET', '/run', '')).status == 405)
+    immut long = json.stringify(json.Object(['code': json.String('x' * (codeLimit + 1))]))
+    assert(handle(given, request('POST', '/run', long)).status == 413)
+}
+
+test 'only the files of the page are served' {
+    immut given = testSettings()
+    assert(handle(given, request('GET', '/', '')).status == 200)
+    assert(handle(given, request('GET', '/playground.js', '')).status == 200)
+    assert(handle(given, request('GET', '/examples/hello.kj', '')).status == 200)
+    assert(handle(given, request('GET', '/health', '')).status == 200)
+
+    for target in ['/../src/playground.kj', '/examples/../index.html', '/examples/.kj', '/src/playground.kj', '/examples/a.b.kj', '/nothing.html'] {
+        assert(handle(given, request('GET', target, '')).status == 404, target)
+    }
+}
+
+test 'CORS only for the site given' {
+    mut given = testSettings()
+    assert(not handle(given, request('OPTIONS', '/run', '')).headers.has('access-control-allow-origin'))
+    given.origin = 'https://koji-lang.dev'
+    immut answered = handle(given, request('OPTIONS', '/run', ''))
+    assert(answered.status == 204)
+    assert(answered.headers.get('access-control-allow-origin') == Some('https://koji-lang.dev'))
+}
+
+test 'the sandbox is checked before serving' {
+    mut given = testSettings()
+    assert(checked(given) == Ok())
+    given.network = 'open'
+    assert(checked(given) == Err('sandbox/run.sh: NETWORK is sandbox or host, not open'))
+}
+
+test 'a run fails when the sandbox cannot work' {
+    mut given = testSettings()
+    given.network = 'open'
+    immut response = handle(given, request('POST', '/run', '{"code": "print(1)"}'))
+    assert(response.status == 500)
+}
