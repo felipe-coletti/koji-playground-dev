@@ -50,14 +50,15 @@ jobs:
               kojic run "$example"
           done
 
-  # The image for each architecture Koji has a release for: arm64 is built and run with QEMU.
+  # The image for each architecture Koji has a release for, each on a machine of its own (an
+  # emulator such as QEMU cannot make the user namespace of the sandbox).
   image:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux/amd64, linux/arm64]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v5
 
@@ -70,24 +71,17 @@ jobs:
           echo "Koji $tag"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@v3
-        if: matrix.platform != 'linux/amd64'
-
-      - uses: docker/setup-buildx-action@v3
-
       - name: User namespaces for the sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: The image
         run: |
-          docker buildx build --load --platform ${{ matrix.platform }} \
-              --build-arg KOJI_VERSION=${{ steps.koji.outputs.version }} -t koji-playground .
+          docker build --build-arg KOJI_VERSION=${{ steps.koji.outputs.version }} -t koji-playground .
 
       - name: A program through the image
         run: |
-          docker run -d --name playground --platform ${{ matrix.platform }} \
-              --security-opt seccomp=unconfined -p 8080:8080 koji-playground
-          for attempt in $(seq 1 60); do
+          docker run -d --name playground --security-opt seccomp=unconfined -p 8080:8080 koji-playground
+          for attempt in $(seq 1 30); do
               curl -sf http://localhost:8080/health && break
               sleep 1
           done
