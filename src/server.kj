@@ -4,7 +4,7 @@
 //     kojic run src/server.kj            on http://localhost:8080 (PORT to change it)
 
 import http
-import { checked, handle, settings } from 'playground.kj'
+import { checked, handle, server, settings } from 'playground.kj'
 
 immut given = settings()
 
@@ -14,5 +14,6 @@ match (checked(given)) {
 }
 
 print(`The playground of Koji, on http://localhost:${given.port}`)
-immut failed = http.serve(given.port, (request) => handle(given, request))
+immut serving = server(given)
+immut failed = http.serve(given.port, (request) => handle(serving, request))
 panic(`${failed}`)

@@ -8,6 +8,7 @@ import json
 import path
 import system
 import task
+import time
 
 // How the server runs, from its environment.
 export type Settings = {
@@ -24,8 +25,11 @@ export type Settings = {
     // PLAYGROUND_ORIGIN (none): a site whose pages may call `/run` (CORS), as when the page is
     // served from another address.
     origin: string
-    // PLAYGROUND_RUNS (2): the runs at the same time, at most; another one is told to try later.
+    // PLAYGROUND_RUNS (2): the runs at the same time, at most.
     most: int
+    // PLAYGROUND_QUEUE (8): the runs that wait for a place, at most, in the order they came; another
+    // one is told to try again later.
+    queue: int
     // PLAYGROUND_SECONDS (10): the seconds a program may run.
     seconds: int
     // PLAYGROUND_NETWORK (sandbox): who keeps programs off the network, the sandbox (with a user
@@ -46,6 +50,7 @@ export function settings(): Settings {
         work: setting('PLAYGROUND_WORK', '/tmp/koji-playground'),
         origin: setting('PLAYGROUND_ORIGIN', ''),
         most: number('PLAYGROUND_RUNS', 2),
+        queue: count('PLAYGROUND_QUEUE', 8),
         seconds: number('PLAYGROUND_SECONDS', 10),
         network: setting('PLAYGROUND_NETWORK', 'sandbox'),
     }
@@ -67,6 +72,7 @@ function setting(name: string, otherwise: string): string {
     }
 }
 
+// A setting that is a number above 0.
 function number(name: string, otherwise: int): int {
     return match (int(setting(name, ''))) {
         Ok(value) => if (value > 0) { value } else { otherwise }
@@ -74,14 +80,44 @@ function number(name: string, otherwise: int): int {
     }
 }
 
+// A setting that is a number from 0.
+function count(name: string, otherwise: int): int {
+    return match (int(setting(name, ''))) {
+        Ok(value) => if (value >= 0) { value } else { otherwise }
+        Err(_) => otherwise
+    }
+}
+
+// A server: its settings, and the places of the runs.
+export type Server = {
+    given: Settings
+    // A value for each place free: a run takes one, and gives it back when it ends. The tasks that
+    // wait for one are woken in the order they came.
+    places: task.Channel[boolean]
+    // The runs that have a place or wait for one.
+    inside: task.Shared[int]
+}
+
+export function server(given: Settings): Server {
+    immut places: task.Channel[boolean] = task.channel(given.most)
+
+    for _ in range(given.most) {
+        places.send(true)
+    }
+
+    return { given: given, places: places, inside: task.shared(0) }
+}
+
 // The answer to a request.
-export function handle(given: Settings, request: http.Request): http.Response {
+export function handle(serving: Server, request: http.Request): http.Response {
+    immut given = serving.given
+
     if (request.path == '/run') {
         if (request.method == 'OPTIONS') { return allowed(given, { status: 204, body: '', headers: [:] }) }
 
         if (request.method != 'POST') { return problem(405, 'use POST') }
 
-        return allowed(given, run(given, request.body))
+        return allowed(given, run(serving, request.body))
     }
 
     if (request.method != 'GET' and request.method != 'HEAD') { return problem(405, 'use GET') }
@@ -173,13 +209,13 @@ type Ran = {
     cut: boolean
 }
 
-// The runs going on.
-immut running = task.shared(0)
 // The runs made, which name their directories.
 immut made = task.shared(0)
 
 // `POST /run` with `{"code": "..."}`: the program compiled, then run when it compiles.
-function run(given: Settings, body: string): http.Response {
+function run(serving: Server, body: string): http.Response {
+    immut given = serving.given
+
     immut code = match (codeOf(body)) {
         Ok(found) => found
         Err(message) => return problem(400, message)
@@ -187,17 +223,19 @@ function run(given: Settings, body: string): http.Response {
 
     if (code.length() > codeLimit) { return problem(413, `a program has at most ${codeLimit} characters`) }
 
-    // A place among the runs, or an answer to try again.
-    immut now = running.acquire('run')
+    // A place among the runs, or in the queue for one, or an answer to try again.
+    immut now = serving.inside.acquire('run')
 
-    if (now >= given.most) {
-        running.release(now)
+    if (now >= given.most + given.queue) {
+        serving.inside.release(now)
         return problem(503, 'the playground is busy: try again in a moment')
     }
 
-    running.release(now + 1)
+    serving.inside.release(now + 1)
+    serving.places.receive()
     immut ran = compiledAndRun(given, code)
-    running.update((count) => count - 1)
+    serving.places.send(true)
+    serving.inside.update((inside) => inside - 1)
 
     return match (ran) {
         Ok(result) => http.json(200, answer(result))
@@ -377,7 +415,7 @@ function request(method: string, target: string, body: string): http.Request {
 // The fields of the answer to a run of `code`.
 function ranAs(code: string): json.JsonObject {
     immut body = json.stringify(json.Object(['code': json.String(code)]))
-    immut response = handle(testSettings(), request('POST', '/run', body))
+    immut response = handle(server(testSettings()), request('POST', '/run', body))
     assert(response.status == 200, response.body)
 
     return match (json.parse(response.body)) {
@@ -443,31 +481,31 @@ test 'a program that writes too much is cut' {
 
 test 'bad requests' {
     immut given = testSettings()
-    assert(handle(given, request('POST', '/run', 'not json')).status == 400)
-    assert(handle(given, request('POST', '/run', '{"program": "print(1)"}')).status == 400)
-    assert(handle(given, request('POST', '/run', '{"code": 1}')).status == 400)
-    assert(handle(given, request('GET', '/run', '')).status == 405)
+    assert(handle(server(given), request('POST', '/run', 'not json')).status == 400)
+    assert(handle(server(given), request('POST', '/run', '{"program": "print(1)"}')).status == 400)
+    assert(handle(server(given), request('POST', '/run', '{"code": 1}')).status == 400)
+    assert(handle(server(given), request('GET', '/run', '')).status == 405)
     immut long = json.stringify(json.Object(['code': json.String('x' * (codeLimit + 1))]))
-    assert(handle(given, request('POST', '/run', long)).status == 413)
+    assert(handle(server(given), request('POST', '/run', long)).status == 413)
 }
 
 test 'only the files of the page are served' {
     immut given = testSettings()
-    assert(handle(given, request('GET', '/', '')).status == 200)
-    assert(handle(given, request('GET', '/playground.js', '')).status == 200)
-    assert(handle(given, request('GET', '/examples/hello.kj', '')).status == 200)
-    assert(handle(given, request('GET', '/health', '')).status == 200)
+    assert(handle(server(given), request('GET', '/', '')).status == 200)
+    assert(handle(server(given), request('GET', '/playground.js', '')).status == 200)
+    assert(handle(server(given), request('GET', '/examples/hello.kj', '')).status == 200)
+    assert(handle(server(given), request('GET', '/health', '')).status == 200)
 
     for target in ['/../src/playground.kj', '/examples/../index.html', '/examples/.kj', '/src/playground.kj', '/examples/a.b.kj', '/nothing.html'] {
-        assert(handle(given, request('GET', target, '')).status == 404, target)
+        assert(handle(server(given), request('GET', target, '')).status == 404, target)
     }
 }
 
 test 'CORS only for the site given' {
     mut given = testSettings()
-    assert(not handle(given, request('OPTIONS', '/run', '')).headers.has('access-control-allow-origin'))
+    assert(not handle(server(given), request('OPTIONS', '/run', '')).headers.has('access-control-allow-origin'))
     given.origin = 'https://koji-lang.dev'
-    immut answered = handle(given, request('OPTIONS', '/run', ''))
+    immut answered = handle(server(given), request('OPTIONS', '/run', ''))
     assert(answered.status == 204)
     assert(answered.headers.get('access-control-allow-origin') == Some('https://koji-lang.dev'))
 }
@@ -482,6 +520,38 @@ test 'the sandbox is checked before serving' {
 test 'a run fails when the sandbox cannot work' {
     mut given = testSettings()
     given.network = 'open'
-    immut response = handle(given, request('POST', '/run', '{"code": "print(1)"}'))
+    immut response = handle(server(given), request('POST', '/run', '{"code": "print(1)"}'))
     assert(response.status == 500)
+}
+
+// The status of the answer to a run of `code` on the server.
+function statusOf(serving: Server, code: string): int {
+    immut body = json.stringify(json.Object(['code': json.String(code)]))
+    return handle(serving, request('POST', '/run', body)).status
+}
+
+test 'runs wait for a place in turn' {
+    mut given = testSettings()
+    given.most = 1
+    given.queue = 4
+    immut serving = server(given)
+    immut slow = "import time\n\ntime.sleep(1)\nprint('done')\n"
+    immut began = time.monotonic()
+    immut statuses = task.all([() => statusOf(serving, slow), () => statusOf(serving, slow), () => statusOf(serving, slow)])
+    assert(statuses == [200, 200, 200], `${statuses}`)
+    assert(time.monotonic() - began >= 3, 'the runs did not wait for each other')
+}
+
+test 'a run beyond the queue is told to try again' {
+    mut given = testSettings()
+    given.most = 1
+    given.queue = 0
+    immut serving = server(given)
+    immut slow = "import time\n\ntime.sleep(1)\nprint('done')\n"
+    immut late = () => {
+        time.sleep(0.3)
+        return statusOf(serving, 'print(1)')
+    }
+    immut statuses = task.all([() => statusOf(serving, slow), late])
+    assert(statuses == [200, 503], `${statuses}`)
 }
