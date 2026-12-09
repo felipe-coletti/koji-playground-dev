@@ -1,0 +1,59 @@
+# The playground as a service of systemd, on a machine of its own (deploy/install.sh puts it in
+# /etc/systemd/system). It listens on port 8080, behind Caddy (deploy/Caddyfile), which gives it
+# HTTPS: keep 8080 closed to the outside.
+#
+# The programs run as the user of the service, which owns nothing, and systemd hides from them
+# what they need not see: the homes, the devices, the /tmp, /var/tmp and /dev/shm of the machine
+# (they get their own), and any place they could write but those.
+
+[Unit]
+Description=The playground of Koji
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=koji-playground
+Group=koji-playground
+WorkingDirectory=/opt/koji-playground
+ExecStart=/opt/koji-playground/playground
+Restart=always
+RestartSec=2
+
+Environment=PORT=8080
+Environment=KOJIC=/opt/koji/kojic
+Environment=PLAYGROUND_SANDBOX=/opt/koji-playground/sandbox/run.sh
+Environment=PLAYGROUND_STATIC=/opt/koji-playground/static
+Environment=PLAYGROUND_WORK=/tmp/koji-playground
+# One run for each processor of the machine (2 on the Always Free ARM of Oracle), and a queue.
+Environment=PLAYGROUND_RUNS=2
+Environment=PLAYGROUND_QUEUE=8
+
+# What the service and its programs may see and do.
+ProtectSystem=strict
+# /run, where anyone may write in places (/run/lock), is an empty one of their own, read-only: the
+# server needs nothing there.
+TemporaryFileSystem=/run:ro
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Which still leaves the machine's /dev/shm, where anyone may write: one of their own.
+TemporaryFileSystem=/dev/shm
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# The sandbox makes a user namespace and a network namespace for each program.
+RestrictNamespaces=user net
+
+# The whole service, programs included, at most: most of the memory of the machine.
+MemoryMax=10G
+TasksMax=2048
+
+[Install]
+WantedBy=multi-user.target

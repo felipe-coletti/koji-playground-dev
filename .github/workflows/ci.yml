@@ -92,3 +92,63 @@ jobs:
       - name: The log of the server
         if: always()
         run: docker logs playground || true
+
+  # The service of systemd, as deploy/install.sh sets it up on a machine of its own, with all that
+  # systemd hides from it: a program runs through it, and can write only in its own /tmp.
+  service:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The last release of Koji
+        id: koji
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --repo koji-language/koji --limit 1 --json tagName --jq '.[0].tagName')
+          echo "Koji $tag"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Installed
+        run: sudo deploy/install.sh ${{ steps.koji.outputs.version }}
+
+      - name: A program through the service
+        run: |
+          for attempt in $(seq 1 30); do
+              curl -sf http://localhost:8080/health && break
+              sleep 1
+          done
+          run() {
+              jq -n --arg code "$1" '{code: $code}' \
+                  | curl -sf -X POST http://localhost:8080/run --data-binary @- \
+                  | tee /dev/stderr | jq -r .stdout
+          }
+          test "$(run 'print(6 * 7)')" = "42"
+          # A program tries to write where anyone may: none of it may reach the machine (its own /tmp
+          # and /var/tmp are its own, and go away with it).
+          places='/tmp /var/tmp /run/lock /dev/shm /var/crash'
+          probe=$(cat <<KOJI
+          import file
+
+          for where in [$(for place in $places; do printf "'%s/koji-playground-probe', " "$place"; done)] {
+              match (file.open(where, file.Write)) {
+                  Ok(_) => print(\`\${where}: written\`)
+                  Err(_) => print(\`\${where}: refused\`)
+              }
+          }
+          KOJI
+          )
+          run "$probe"
+
+          for place in $places; do
+              test ! -e "$place/koji-playground-probe" || { echo "$place/koji-playground-probe reached the machine"; exit 1; }
+          done
+
+      - name: The log of the service
+        if: always()
+        run: sudo journalctl -u koji-playground --no-pager || true

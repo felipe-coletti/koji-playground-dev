@@ -1,0 +1,6 @@
+# Caddy in front of the playground: HTTPS for its address (a certificate of Let's Encrypt, which
+# Caddy gets and renews), passed to the service on port 8080. Put in /etc/caddy/Caddyfile.
+
+play.koji-lang.dev {
+	reverse_proxy localhost:8080
+}
