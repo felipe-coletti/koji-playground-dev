@@ -1,0 +1,32 @@
+import task
+
+// Tasks run on all the processors, and share values only through channels and shared values.
+immut numbers: task.Channel[int] = task.channel(8)
+
+immut total = task.group((tasks) => {
+    tasks.spawn(() => {
+        for i in range(1, 101) {
+            numbers.send(i)
+        }
+
+        numbers.close()
+    })
+
+    immut summer = tasks.spawn(() => {
+        mut sum = 0
+
+        while (true) {
+            match (numbers.receive()) {
+                Some(n) => sum += n
+                None => break
+            }
+        }
+
+        return sum
+    })
+
+    return summer.wait()
+})
+
+print(total) // 5050
+print(task.all([() => 'one', () => 'two', () => 'three']))

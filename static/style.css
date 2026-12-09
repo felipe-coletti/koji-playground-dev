@@ -1,0 +1,331 @@
+/* The style of the playground: the colors and the header of the site of Koji (koji-website), and
+   the editor and the output side by side (one above the other on narrow screens). */
+
+:root {
+    --background: #fffcf4;
+    --surface: #fbf3e1;
+    --border: #eee1c3;
+    --text: #2e2617;
+    --muted: #6e6350;
+    --accent: #946200;
+    --accent-strong: #6f4a00;
+    --primary: #ffd372;
+    --primary-hover: #ffc64a;
+    --on-primary: #3a2a00;
+    --code-background: #f8f0dd;
+    --k-keyword: #9a5800;
+    --k-string: #3f7a32;
+    --k-number: #a0521c;
+    --k-comment: #8a7d66;
+    --k-type: #1f6f8b;
+    --k-function: #6b3fa0;
+    --k-constant: #b4235a;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --background: #18150e;
+        --surface: #221d13;
+        --border: #3a321f;
+        --text: #f1e9d8;
+        --muted: #b5a88d;
+        --accent: #ffd372;
+        --accent-strong: #ffe3a3;
+        --primary: #ffd372;
+        --primary-hover: #ffe08f;
+        --on-primary: #2a1f00;
+        --code-background: #1f1a11;
+        --k-keyword: #ffd372;
+        --k-string: #a3d68c;
+        --k-number: #f5a96b;
+        --k-comment: #8f846d;
+        --k-type: #7cc6de;
+        --k-function: #c9a6f2;
+        --k-constant: #f58fb4;
+        color-scheme: dark;
+    }
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    margin: 0;
+    background: var(--background);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.65;
+}
+
+a {
+    color: var(--accent);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+}
+
+a:hover {
+    color: var(--accent-strong);
+}
+
+code,
+pre {
+    font-family: var(--mono);
+    font-size: 0.9em;
+}
+
+:not(pre) > code {
+    background: var(--code-background);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.05em 0.3em;
+    overflow-wrap: anywhere;
+}
+
+pre {
+    background: var(--code-background);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    line-height: 1.5;
+    tab-size: 4;
+}
+
+pre code {
+    font-size: 0.875rem;
+}
+
+/* The header, as on the site. */
+
+.site-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    height: 56px;
+    padding: 0 24px;
+    background: color-mix(in srgb, var(--background) 92%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text);
+    font-weight: 700;
+    font-size: 1.15rem;
+    text-decoration: none;
+}
+
+.brand:hover {
+    color: var(--text);
+}
+
+.site-nav {
+    display: flex;
+    gap: 20px;
+}
+
+.site-nav a {
+    color: var(--muted);
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.site-nav a:hover,
+.site-nav a.active {
+    color: var(--text);
+}
+
+
+.title {
+    margin-right: auto;
+    color: var(--muted);
+    font-weight: 500;
+}
+
+/* The playground: a toolbar, then the editor and the output. */
+
+.playground {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    height: calc(100vh - 56px);
+    padding: 16px 24px;
+}
+
+.toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+button,
+select {
+    padding: 8px 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+button:hover,
+select:hover {
+    border-color: var(--accent);
+}
+
+button.primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+}
+
+button.primary:hover {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: progress;
+}
+
+.examples {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+}
+
+.note {
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.panes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+    flex: 1;
+    min-height: 0;
+}
+
+#code,
+.output {
+    min-height: 0;
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--code-background);
+}
+
+#code {
+    width: 100%;
+    height: 100%;
+    padding: 14px 16px;
+    resize: none;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    tab-size: 4;
+}
+
+#code:focus {
+    outline: 2px solid var(--primary);
+    outline-offset: -1px;
+}
+
+.output {
+    overflow: auto;
+    padding: 14px 16px;
+}
+
+.output pre {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.status {
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.status.failed {
+    color: var(--k-constant);
+}
+
+.stderr {
+    color: var(--k-constant);
+}
+
+.limits {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+    .site-header {
+        padding: 0 16px;
+    }
+
+    .site-nav {
+        gap: 14px;
+    }
+
+    .title {
+        display: none;
+    }
+
+    .playground {
+        height: auto;
+        padding: 12px 16px;
+    }
+
+    .panes {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #code {
+        height: 50vh;
+        /* Below 16px, Safari on iOS zooms in on the editor. */
+        font-size: 16px;
+    }
+
+    .output {
+        min-height: 30vh;
+    }
+}

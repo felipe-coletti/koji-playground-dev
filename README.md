@@ -1,2 +1,85 @@
-# koji-playground
-The Koji Playground
+# The Koji Playground
+
+Write [Koji](https://koji-lang.dev) in the browser, run it, and share it with a link. The server is
+written in Koji: it serves the page, and compiles and runs each program in a sandbox, with the last
+release of the language.
+
+## Running it
+
+With `kojic` on the `PATH` (see [Getting started](https://koji-lang.dev/docs/getting-started.html)),
+from the root of the repository:
+
+```sh
+kojic run src/server.kj      # http://localhost:8080
+kojic test src               # the tests
+```
+
+Or in a container:
+
+```sh
+docker build -t koji-playground .
+docker run --security-opt seccomp=unconfined -p 8080:8080 koji-playground
+```
+
+## What is here
+
+| Path                | What it is                                                                    |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `src/playground.kj` | The server: the page, `POST /run`, `GET /health`, its settings and tests.     |
+| `src/server.kj`     | Starts it.                                                                    |
+| `sandbox/run.sh`    | Compiles or runs one program, with limits and without network.                |
+| `static/`           | The page: the editor, the examples and the link to share.                     |
+| `Dockerfile`        | The server, a release of Koji (`KOJI_VERSION`) and the sandbox, in one image. |
+
+`POST /run` takes `{"code": "..."}` and answers with the step it reached (`compile` or `run`), its
+exit code, what it wrote, and whether it ran out of time or wrote too much:
+
+```json
+{"step": "run", "status": 0, "stdout": "42\n", "stderr": "", "timedOut": false, "cut": false}
+```
+
+A shared program travels in the link itself (`#code=`, in base64url), so the server keeps nothing.
+
+## Settings
+
+All from the environment, all optional:
+
+| Variable             | Default                | What it is                                                     |
+| -------------------- | ---------------------- | -------------------------------------------------------------- |
+| `PORT`               | `8080`                 | The port.                                                      |
+| `KOJIC`              | `kojic`                | The compiler.                                                  |
+| `PLAYGROUND_SANDBOX` | `sandbox/run.sh`       | The script that compiles and runs.                             |
+| `PLAYGROUND_STATIC`  | `static`               | The files of the page.                                         |
+| `PLAYGROUND_WORK`    | `/tmp/koji-playground` | Where each run gets a directory (removed after it).            |
+| `PLAYGROUND_RUNS`    | `2`                    | Runs at the same time; another one is told to try again later. |
+| `PLAYGROUND_SECONDS` | `10`                   | The seconds a program may run.                                 |
+| `PLAYGROUND_ORIGIN`  | none                   | A site whose pages may call `/run` (CORS).                     |
+| `PLAYGROUND_NETWORK` | `sandbox`              | Who keeps programs off the network: `sandbox` or `host`.       |
+
+The page calls the server it came from. To serve the page from somewhere else (as from the site, at
+`koji-lang.dev/playground`), set the server's address in its `<meta name="playground-server">`, and
+that site in `PLAYGROUND_ORIGIN`.
+
+## The sandbox
+
+Each program is compiled and run by `sandbox/run.sh`, with:
+
+-   20 seconds to compile and 10 to run (`PLAYGROUND_SECONDS`), then it is killed;
+-   512 MB of memory to run (2 GB to compile), 1 MB of output, 256 processes, no core dumps;
+-   no variables of the server, no input, and two threads for its tasks;
+-   no network: in a user namespace of its own (`PLAYGROUND_NETWORK=sandbox`), or on a machine that
+    has no network out (`host`).
+
+The server checks the sandbox before it serves, and does not start where a program could reach the
+network. Docker's default seccomp profile does not let a container make a user namespace, so run the
+image with a profile that does (as `seccomp=unconfined` above), or on a host that gives it no
+network out, with `PLAYGROUND_NETWORK=host`.
+
+These limits keep one program from taking the machine, but a program still sees the files of the
+container it runs in. Put nothing in it that a program should not read (no credentials, no
+volumes), and give each container a short life, or one run at a time (`PLAYGROUND_RUNS=1`) where the
+host starts containers on demand.
+
+## License
+
+[Apache 2.0](LICENSE), like Koji.

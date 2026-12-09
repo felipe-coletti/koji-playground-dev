@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koji Playground</title>
+<meta name="description" content="Write and run programs in Koji, a statically typed language that aims to be simple, readable and fast, in the browser.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Koji">
+<meta property="og:title" content="Koji Playground">
+<meta property="og:description" content="Write and run programs in Koji in the browser.">
+<meta property="og:image" content="https://koji-lang.dev/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<!-- Where the runs are sent: empty for this server, or the address of another one (whose
+     PLAYGROUND_ORIGIN allows this site), as when this page is served apart from it. -->
+<meta name="playground-server" content="">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+<a class="brand" href="https://koji-lang.dev/"><img src="favicon.svg" alt="" width="28" height="28">Koji</a>
+<span class="title">Playground</span>
+<nav class="site-nav">
+<a href="https://koji-lang.dev/docs/getting-started.html">Docs</a>
+<a href="https://koji-lang.dev/download.html">Download</a>
+<a href="https://github.com/koji-language/koji">GitHub</a>
+</nav>
+</header>
+<main class="playground">
+<div class="toolbar">
+<button id="run" class="primary" type="button" title="Ctrl+Enter">Run</button>
+<label class="examples">Example
+<select id="example">
+<option value="hello">Hello</option>
+<option value="shapes">Types and errors</option>
+<option value="decimal">Exact decimals</option>
+<option value="errors">Results and ?</option>
+<option value="tasks">Tasks and channels</option>
+</select>
+</label>
+<button id="share" type="button">Share</button>
+<span id="note" class="note" role="status" aria-live="polite"></span>
+</div>
+<div class="panes">
+<label class="visually-hidden" for="code">Program</label>
+<textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+<section class="output" aria-label="Output">
+<p id="status" class="status">Press Run to compile and run the program.</p>
+<pre id="stdout"></pre>
+<pre id="stderr" class="stderr"></pre>
+</section>
+</div>
+<p class="limits">Programs run for at most 10 seconds, with 512 MB of memory and no network.</p>
+</main>
+<script src="playground.js"></script>
+</body>
+</html>
