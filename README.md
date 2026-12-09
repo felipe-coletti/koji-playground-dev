@@ -14,12 +14,17 @@ kojic run src/server.kj      # http://localhost:8080
 kojic test src               # the tests
 ```
 
-Or in a container:
+Or in a container, for x86-64 or ARM (`linux/amd64` or `linux/arm64`, the machine's by default):
 
 ```sh
 docker build -t koji-playground .
 docker run --security-opt seccomp=unconfined -p 8080:8080 koji-playground
 ```
+
+The container is not needed: on a machine of its own, the server can run as a service, from the
+executable `kojic build src/server.kj` makes, beside `sandbox/` and `static/`. The container keeps
+the files of the machine out of the programs' sight, which a service has to do some other way (a
+user of its own that can read nothing else).
 
 ## What is here
 
@@ -44,17 +49,18 @@ A shared program travels in the link itself (`#code=`, in base64url), so the ser
 
 All from the environment, all optional:
 
-| Variable             | Default                | What it is                                                     |
-| -------------------- | ---------------------- | -------------------------------------------------------------- |
-| `PORT`               | `8080`                 | The port.                                                      |
-| `KOJIC`              | `kojic`                | The compiler.                                                  |
-| `PLAYGROUND_SANDBOX` | `sandbox/run.sh`       | The script that compiles and runs.                             |
-| `PLAYGROUND_STATIC`  | `static`               | The files of the page.                                         |
-| `PLAYGROUND_WORK`    | `/tmp/koji-playground` | Where each run gets a directory (removed after it).            |
-| `PLAYGROUND_RUNS`    | `2`                    | Runs at the same time; another one is told to try again later. |
-| `PLAYGROUND_SECONDS` | `10`                   | The seconds a program may run.                                 |
-| `PLAYGROUND_ORIGIN`  | none                   | A site whose pages may call `/run` (CORS).                     |
-| `PLAYGROUND_NETWORK` | `sandbox`              | Who keeps programs off the network: `sandbox` or `host`.       |
+| Variable             | Default                | What it is                                                       |
+| -------------------- | ---------------------- | ---------------------------------------------------------------- |
+| `PORT`               | `8080`                 | The port.                                                        |
+| `KOJIC`              | `kojic`                | The compiler.                                                    |
+| `PLAYGROUND_SANDBOX` | `sandbox/run.sh`       | The script that compiles and runs.                               |
+| `PLAYGROUND_STATIC`  | `static`               | The files of the page.                                           |
+| `PLAYGROUND_WORK`    | `/tmp/koji-playground` | Where each run gets a directory (removed after it).              |
+| `PLAYGROUND_RUNS`    | `2`                    | Runs at the same time.                                           |
+| `PLAYGROUND_QUEUE`   | `8`                    | Runs that wait for a place, in turn; more are told to try later. |
+| `PLAYGROUND_SECONDS` | `10`                   | The seconds a program may run.                                   |
+| `PLAYGROUND_ORIGIN`  | none                   | A site whose pages may call `/run` (CORS).                       |
+| `PLAYGROUND_NETWORK` | `sandbox`              | Who keeps programs off the network: `sandbox` or `host`.         |
 
 The page calls the server it came from. To serve the page from somewhere else (as from the site, at
 `koji-lang.dev/playground`), set the server's address in its `<meta name="playground-server">`, and
@@ -79,6 +85,10 @@ These limits keep one program from taking the machine, but a program still sees 
 container it runs in. Put nothing in it that a program should not read (no credentials, no
 volumes), and give each container a short life, or one run at a time (`PLAYGROUND_RUNS=1`) where the
 host starts containers on demand.
+
+On a machine of a fixed size, the runs wait for each other instead of taking more of it: as many
+run at once as `PLAYGROUND_RUNS` says (one for each processor is a good start), as many more wait
+in the order they came as `PLAYGROUND_QUEUE` says, and any more are told to try again.
 
 ## License
 

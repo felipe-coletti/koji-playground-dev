@@ -7,16 +7,24 @@
 
 FROM debian:bookworm-slim AS koji
 ARG KOJI_VERSION=0.4.0
+# Set by Docker to the architecture the image is built for: amd64 or arm64.
+ARG TARGETARCH
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /koji
-RUN base="https://github.com/koji-language/koji/releases/download/v${KOJI_VERSION}" \
-    && curl -fsSLO "$base/koji-${KOJI_VERSION}-linux-x64.tar.gz" \
+RUN case "$TARGETARCH" in \
+        amd64) arch=x64 ;; \
+        arm64) arch=arm64 ;; \
+        *) echo "Koji has no release for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && name="koji-${KOJI_VERSION}-linux-${arch}" \
+    && base="https://github.com/koji-language/koji/releases/download/v${KOJI_VERSION}" \
+    && curl -fsSLO "$base/$name.tar.gz" \
     && curl -fsSLO "$base/SHA256SUMS" \
-    && grep " koji-${KOJI_VERSION}-linux-x64.tar.gz\$" SHA256SUMS | sha256sum -c - \
-    && tar -xzf "koji-${KOJI_VERSION}-linux-x64.tar.gz" \
-    && mv "koji-${KOJI_VERSION}-linux-x64" release
+    && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c - \
+    && tar -xzf "$name.tar.gz" \
+    && mv "$name" release
 
 FROM debian:bookworm-slim AS server
 COPY --from=koji /koji/release /opt/koji

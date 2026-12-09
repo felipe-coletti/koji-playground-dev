@@ -1,5 +1,6 @@
-# Tests the server with the last release of Koji, then builds the image with that release and runs a
-# program through it. Deploying is not here yet: it waits on the choice of a host.
+# Tests the server with the last release of Koji, then builds the image with that release, for each
+# architecture, and runs a program through it. Deploying is not here yet: it waits on the choice of
+# a host.
 name: CI
 
 on:
@@ -22,14 +23,12 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: The last release of Koji
-        id: koji
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The last release, previews included (gh release view leaves them out).
           tag=$(gh release list --repo koji-language/koji --limit 1 --json tagName --jq '.[0].tagName')
           echo "Koji $tag"
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           gh release download "$tag" --repo koji-language/koji --pattern "koji-*-linux-x64.tar.gz" --dir "$RUNNER_TEMP"
           tar -xzf "$RUNNER_TEMP"/koji-*-linux-x64.tar.gz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/koji-${tag#v}-linux-x64" >> "$GITHUB_PATH"
@@ -51,8 +50,33 @@ jobs:
               kojic run "$example"
           done
 
+  # The image for each architecture Koji has a release for, each on a machine of its own (an
+  # emulator such as QEMU cannot make the user namespace of the sandbox).
+  image:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The last release of Koji
+        id: koji
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --repo koji-language/koji --limit 1 --json tagName --jq '.[0].tagName')
+          echo "Koji $tag"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: User namespaces for the sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: The image
-        run: docker build --build-arg KOJI_VERSION=${{ steps.koji.outputs.version }} -t koji-playground .
+        run: |
+          docker build --build-arg KOJI_VERSION=${{ steps.koji.outputs.version }} -t koji-playground .
 
       - name: A program through the image
         run: |
