@@ -1,14 +1,15 @@
 #!/bin/sh
-# Installs the playground on a machine of its own, or updates it: Ubuntu 24.04, x86-64 or ARM (as
-# the Always Free machines of Oracle). Run it as root from a checkout of this repository, with the
+# Installs the playground on a machine of its own, or updates it: any Linux with systemd (Ubuntu,
+# Debian, Arch...), x86-64 or ARM. Run it as root from a checkout of this repository, with the
 # version of Koji to compile the programs with:
 #
 #     sudo deploy/install.sh 0.4.0
 #
 # It puts that release of Koji in /opt/koji (checked against its SHA256SUMS), the server, the
 # sandbox and the page in /opt/koji-playground, and starts the service koji-playground of systemd
-# (deploy/koji-playground.service), as the user koji-playground. Run it again after a pull, or
-# with a newer version, to update: the service restarts with what is new.
+# (deploy/koji-playground.service), as the user koji-playground, and the timer
+# koji-playground-update, which runs deploy/update.sh every hour: it updates the playground, through
+# this script, when Koji has a new release or the checkout new commits.
 set -eu
 
 if [ $# -ne 1 ]; then
@@ -22,7 +23,21 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 version=$1
+case $version in
+'' | *[!0-9A-Za-z.-]*)
+    echo "$0: not a version of Koji: '$version'" >&2
+    exit 2
+    ;;
+esac
+
 repository=$(cd "$(dirname "$0")/.." && pwd)
+# The path goes in the unit of the updates as it is.
+case $repository in
+*[!0-9A-Za-z/._-]*)
+    echo "$0: move the checkout to a path of letters, digits, '/', '.', '_' and '-': $repository" >&2
+    exit 2
+    ;;
+esac
 
 case $(uname -m) in
 x86_64) architecture=x64 ;;
@@ -69,13 +84,20 @@ rm -rf /opt/koji-playground.new
 mkdir -p /opt/koji-playground.new
 cp "$download/playground" /opt/koji-playground.new/playground
 cp -r "$repository/sandbox" "$repository/static" /opt/koji-playground.new/
+# The commit installed, for deploy/update.sh to know when the checkout has a newer one.
+git -c safe.directory="$repository" -C "$repository" rev-parse HEAD > /opt/koji-playground.new/commit 2> /dev/null || true
 chmod -R u=rwX,go=rX /opt/koji /opt/koji-playground.new
 rm -rf /opt/koji-playground
 mv /opt/koji-playground.new /opt/koji-playground
 
 cp "$repository/deploy/koji-playground.service" /etc/systemd/system/koji-playground.service
+sed "s|@repository@|$repository|" "$repository/deploy/koji-playground-update.service" \
+    > /etc/systemd/system/koji-playground-update.service
+cp "$repository/deploy/koji-playground-update.timer" /etc/systemd/system/koji-playground-update.timer
 systemctl daemon-reload
 systemctl enable --quiet koji-playground
+systemctl enable --quiet --now koji-playground-update.timer
 systemctl restart koji-playground
 
 echo "The playground runs: systemctl status koji-playground, journalctl -u koji-playground"
+echo "It updates itself every hour: journalctl -u koji-playground-update"

@@ -1,0 +1,12 @@
+# Every hour, a look for a new release of Koji or new commits of the playground
+# (koji-playground-update.service). Off with: systemctl disable --now koji-playground-update.timer
+[Unit]
+Description=Hourly update of the Koji playground
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
