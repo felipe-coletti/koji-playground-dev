@@ -1,6 +1,5 @@
-# Tests the server with the last release of Koji, then builds the image with that release, for each
-# architecture, and runs a program through it. Deploying is not here yet: it waits on the choice of
-# a host.
+# Tests the server with the last release of Koji, then, for each architecture, builds the image
+# with that release and installs the service of systemd, and runs a program through each.
 name: CI
 
 on:
@@ -104,6 +103,9 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v5
+        with:
+          # All of the history, for the remote of its own of the updates below.
+          fetch-depth: 0
 
       - name: The last release of Koji
         id: koji
@@ -149,6 +151,39 @@ jobs:
               test ! -e "$place/koji-playground-probe" || { echo "$place/koji-playground-probe reached the machine"; exit 1; }
           done
 
+      # The timer of the updates, and an update through it: nothing when nothing is new, and the
+      # playground installed again when the commit installed is not the one checked out.
+      - name: The updates
+        run: |
+          systemctl is-enabled koji-playground-update.timer
+          # A remote of its own, so that the pull finds nothing new, whatever was checked out.
+          git clone --quiet --bare . "$RUNNER_TEMP/remote.git"
+          git remote set-url origin "$RUNNER_TEMP/remote.git"
+          git checkout --quiet -B ci
+          git push --quiet --set-upstream origin ci
+
+          sudo systemctl start koji-playground-update.service
+          sudo journalctl --sync
+          sudo journalctl -u koji-playground-update --no-pager --output cat | tee "$RUNNER_TEMP/first"
+          grep -q '^Up to date' "$RUNNER_TEMP/first"
+
+          echo none | sudo tee /opt/koji-playground/commit
+          sudo systemctl start koji-playground-update.service
+          sudo journalctl --sync
+          sudo journalctl -u koji-playground-update --no-pager --output cat | tee "$RUNNER_TEMP/second"
+          grep -q '^Updating' "$RUNNER_TEMP/second"
+          test "$(cat /opt/koji-playground/commit)" = "$(git rev-parse HEAD)"
+
+          for attempt in $(seq 1 30); do
+              curl -sf http://localhost:8080/health && break
+              sleep 1
+          done
+          answer=$(curl -sf -X POST http://localhost:8080/run -d '{"code": "print(6 * 7)"}')
+          echo "$answer"
+          test "$(echo "$answer" | jq -r .stdout)" = "42"
+
       - name: The log of the service
         if: always()
-        run: sudo journalctl -u koji-playground --no-pager || true
+        run: |
+          sudo journalctl -u koji-playground --no-pager || true
+          sudo journalctl -u koji-playground-update --no-pager || true

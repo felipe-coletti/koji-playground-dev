@@ -32,7 +32,7 @@ The container is not needed: on a machine of its own, the server runs as a servi
 | `src/server.kj`     | Starts it.                                                                    |
 | `sandbox/run.sh`    | Compiles or runs one program, with limits and without network.                |
 | `static/`           | The page: the editor, the examples and the link to share.                     |
-| `deploy/`           | The service of systemd, its installer and Caddy, for a machine of its own.    |
+| `deploy/`           | The service of systemd, its installer, its updates and Caddy, for a machine.  |
 | `Dockerfile`        | The server, a release of Koji (`KOJI_VERSION`) and the sandbox, in one image. |
 
 `POST /run` takes `{"code": "..."}` and answers with the step it reached (`compile` or `run`), its
@@ -91,13 +91,17 @@ more wait in the order they came as `PLAYGROUND_QUEUE` says, and any more are to
 
 ## Deploying
 
-On a machine of its own, with Ubuntu 24.04 (x86-64 or ARM): a server in the cloud, or one at home,
-as a Raspberry Pi. Give it nothing else to do: it runs the code of strangers.
+On a machine of its own, with any Linux that has systemd (Ubuntu, Debian, Arch...), x86-64 or ARM:
+a server in the cloud, or one at home, as an old desktop or a Raspberry Pi. Give it nothing else to
+do: it runs the code of strangers. Its kernel must let programs make user namespaces, for the
+sandbox: the usual kernels do (on Ubuntu, `deploy/install.sh` allows it), but not hardened ones, as
+`linux-hardened` of Arch. The server refuses to start when the sandbox cannot work.
 
-1. Install the playground and the service:
+1. Install the playground and the service, with the last version of Koji:
 
     ```sh
-    sudo apt-get install -y git
+    sudo apt-get install -y git    # on Ubuntu and Debian
+    sudo pacman -S --needed git    # on Arch
     git clone https://github.com/koji-language/koji-playground
     cd koji-playground
     sudo deploy/install.sh 0.4.0
@@ -110,10 +114,26 @@ as a Raspberry Pi. Give it nothing else to do: it runs the code of strangers.
     nowhere else (`deploy/koji-playground.service`). The server listens on port 8080, which stays
     closed to the outside: one of the two ways below gives it its address, with HTTPS.
 
-2. Either, on a machine with a public IP, **Caddy**, which gets the certificate itself:
+2. Either, on a machine at home, or anywhere without a public IP, a **Cloudflare Tunnel**, which
+    opens no port at all and shows nobody the IP of the machine: the machine connects out to
+    Cloudflare, which serves the address with HTTPS. The DNS of the domain must be on Cloudflare
+    (its free plan). In the dashboard of Cloudflare, under Zero Trust, Networks, Tunnels:
 
-    - Open TCP 80 and 443 to the machine (on Oracle, in the security list of its subnet, and on the
-      machine, whose Ubuntu lets only SSH in):
+    - Create a tunnel (cloudflared). It shows a token, and the commands to install `cloudflared` as
+      a service with it. On Arch, `cloudflared` is a package of its own:
+
+        ```sh
+        sudo pacman -S cloudflared
+        sudo cloudflared service install <the token of the tunnel>
+        ```
+
+    - Give the tunnel a public hostname: `play.koji-lang.dev`, to the service `http://localhost:8080`.
+
+    Or, on a machine with a public IP, **Caddy**, which gets the certificate itself:
+
+    - Open TCP 80 and 443 to the machine: in the firewall of the cloud, or the router at home, and
+      on the machine if it has a firewall of its own. On Oracle, in the security list of its subnet,
+      and on the machine, whose Ubuntu lets only SSH in:
 
         ```sh
         sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
@@ -125,22 +145,20 @@ as a Raspberry Pi. Give it nothing else to do: it runs the code of strangers.
     - Install Caddy with the address:
 
         ```sh
-        sudo apt-get install -y caddy
+        sudo apt-get install -y caddy    # on Ubuntu and Debian
+        sudo pacman -S caddy             # on Arch
         sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
-        sudo systemctl reload caddy
+        sudo systemctl enable caddy
+        sudo systemctl reload-or-restart caddy
         ```
 
-    Or, on a machine at home, or anywhere without a public IP, a **Cloudflare Tunnel**, which
-    opens no port at all: the machine connects out to Cloudflare, which serves the address with
-    HTTPS. The domain must be on Cloudflare (its DNS). In the dashboard of Cloudflare, under Zero
-    Trust, Networks, Tunnels:
-
-    - Create a tunnel (cloudflared), and run on the machine the commands it shows for Debian, which
-      install `cloudflared` as a service with the token of the tunnel.
-    - Give the tunnel a public hostname: `play.koji-lang.dev`, to the service `http://localhost:8080`.
-
-To update, after a release of Koji or a change here: `git pull` and `sudo deploy/install.sh` with
-the version. The logs: `journalctl -u koji-playground`.
+The playground updates itself: every hour, the timer `koji-playground-update` runs
+`deploy/update.sh`, which pulls the checkout and, when Koji has a new release or the checkout new
+commits, installs the playground again through `deploy/install.sh`. A release or a commit the server
+does not build with leaves the service as it was. So whoever can push to the branch of the checkout
+changes what the machine runs. To update at once: `sudo deploy/update.sh`; to update only by hand:
+`sudo systemctl disable --now koji-playground-update.timer`. The logs: `journalctl -u
+koji-playground` and `journalctl -u koji-playground-update`.
 
 ## License
 

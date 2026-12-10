@@ -1,0 +1,11 @@
+# Updates the playground when Koji has a new release or the repository new commits
+# (deploy/update.sh), each time the timer koji-playground-update says. deploy/install.sh installs it
+# with the path of the checkout in place of @repository@.
+[Unit]
+Description=Update of the Koji playground
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@repository@/deploy/update.sh
