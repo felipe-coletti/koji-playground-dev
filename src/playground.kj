@@ -25,7 +25,7 @@ export type Settings = {
     // PLAYGROUND_ORIGIN (none): a site whose pages may call `/run` (CORS), as when the page is
     // served from another address.
     origin: string
-    // PLAYGROUND_RUNS (2): the runs at the same time, at most.
+    // PLAYGROUND_RUNS (the processors of the machine): the runs at the same time, at most.
     most: int
     // PLAYGROUND_QUEUE (8): the runs that wait for a place, at most, in the order they came; another
     // one is told to try again later.
@@ -49,7 +49,7 @@ export function settings(): Settings {
         pages: setting('PLAYGROUND_STATIC', 'static'),
         work: setting('PLAYGROUND_WORK', '/tmp/koji-playground'),
         origin: setting('PLAYGROUND_ORIGIN', ''),
-        most: number('PLAYGROUND_RUNS', 2),
+        most: number('PLAYGROUND_RUNS', processors()),
         queue: count('PLAYGROUND_QUEUE', 8),
         seconds: number('PLAYGROUND_SECONDS', 10),
         network: setting('PLAYGROUND_NETWORK', 'sandbox'),
@@ -69,6 +69,18 @@ function setting(name: string, otherwise: string): string {
     return match (system.env(name)) {
         Some(value) => if (value == '') { otherwise } else { value }
         None => otherwise
+    }
+}
+
+// The processors the server may use (`nproc`, which counts those the system gives it, as in a
+// container), or 1 when it cannot tell: one run for each, by default.
+function processors(): int {
+    match (system.capture('nproc', [])) {
+        Ok(output) => match (int(output.stdout.trim())) {
+            Ok(found) => if (found > 0) { return found } else { return 1 }
+            Err(_) => return 1
+        }
+        Err(_) => return 1
     }
 }
 
@@ -554,4 +566,12 @@ test 'a run beyond the queue is told to try again' {
     }
     immut statuses = task.all([() => statusOf(serving, slow), late])
     assert(statuses == [200, 503], `${statuses}`)
+}
+
+test 'runs default to the processors of the machine' {
+    immut counted = match (system.capture('nproc', [])) {
+        Ok(output) => output.stdout.trim()
+        Err(error) => panic(`${error}`)
+    }
+    assert(`${processors()}` == counted, counted)
 }

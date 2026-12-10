@@ -55,7 +55,7 @@ All from the environment, all optional:
 | `PLAYGROUND_SANDBOX` | `sandbox/run.sh`       | The script that compiles and runs.                               |
 | `PLAYGROUND_STATIC`  | `static`               | The files of the page.                                           |
 | `PLAYGROUND_WORK`    | `/tmp/koji-playground` | Where each run gets a directory (removed after it).              |
-| `PLAYGROUND_RUNS`    | `2`                    | Runs at the same time.                                           |
+| `PLAYGROUND_RUNS`    | the processors         | Runs at the same time.                                           |
 | `PLAYGROUND_QUEUE`   | `8`                    | Runs that wait for a place, in turn; more are told to try later. |
 | `PLAYGROUND_SECONDS` | `10`                   | The seconds a program may run.                                   |
 | `PLAYGROUND_ORIGIN`  | none                   | A site whose pages may call `/run` (CORS).                       |
@@ -86,42 +86,58 @@ volumes), and give each container a short life, or one run at a time (`PLAYGROUN
 host starts containers on demand.
 
 On a machine of a fixed size, the runs wait for each other instead of taking more of it: as many
-run at once as `PLAYGROUND_RUNS` says (one for each processor is a good start), as many more wait
-in the order they came as `PLAYGROUND_QUEUE` says, and any more are told to try again.
+run at once as `PLAYGROUND_RUNS` says (by default, as many as the machine has processors), as many
+more wait in the order they came as `PLAYGROUND_QUEUE` says, and any more are told to try again.
 
 ## Deploying
 
-On a machine of its own, as the Always Free ARM machine of Oracle (2 processors, 12 GB), with
-Ubuntu 24.04:
+On a machine of its own, with Ubuntu 24.04 (x86-64 or ARM): a server in the cloud, or one at home,
+as a Raspberry Pi. Give it nothing else to do: it runs the code of strangers.
 
-1. Let the machine take HTTPS: open TCP 80 and 443 in the security list of its subnet, and on the
-   machine (Oracle's Ubuntu lets only SSH in):
-
-    ```sh
-    sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-    sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-    sudo netfilter-persistent save
-    ```
-
-    Port 8080, the server's, stays closed: Caddy passes the requests to it.
-
-2. Point the address (`play.koji-lang.dev`) at the public IP of the machine, with an A record.
-
-3. Install Caddy, the playground and the service:
+1. Install the playground and the service:
 
     ```sh
-    sudo apt-get install -y caddy git
+    sudo apt-get install -y git
     git clone https://github.com/koji-language/koji-playground
     cd koji-playground
     sudo deploy/install.sh 0.4.0
-    sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
-    sudo systemctl reload caddy
     ```
 
-`deploy/install.sh` puts the release of Koji (checked against its `SHA256SUMS`) in `/opt/koji`, the
-server in `/opt/koji-playground`, and starts the service `koji-playground`, as a user of its own that
-owns nothing. systemd hides from it and its programs the homes, the devices and the `/tmp` of the
-machine, and lets them write nowhere but a `/tmp` of their own (`deploy/koji-playground.service`).
+    `deploy/install.sh` puts the release of Koji (checked against its `SHA256SUMS`) in
+    `/opt/koji`, the server in `/opt/koji-playground`, and starts the service `koji-playground`,
+    as a user of its own that owns nothing. systemd hides from it and its programs the homes and the
+    devices, gives them their own `/tmp`, `/var/tmp`, `/dev/shm` and `/run`, and lets them write
+    nowhere else (`deploy/koji-playground.service`). The server listens on port 8080, which stays
+    closed to the outside: one of the two ways below gives it its address, with HTTPS.
+
+2. Either, on a machine with a public IP, **Caddy**, which gets the certificate itself:
+
+    - Open TCP 80 and 443 to the machine (on Oracle, in the security list of its subnet, and on the
+      machine, whose Ubuntu lets only SSH in):
+
+        ```sh
+        sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+        sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+        sudo netfilter-persistent save
+        ```
+
+    - Point the address (`play.koji-lang.dev`) at the public IP of the machine, with an A record.
+    - Install Caddy with the address:
+
+        ```sh
+        sudo apt-get install -y caddy
+        sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
+        sudo systemctl reload caddy
+        ```
+
+    Or, on a machine at home, or anywhere without a public IP, a **Cloudflare Tunnel**, which
+    opens no port at all: the machine connects out to Cloudflare, which serves the address with
+    HTTPS. The domain must be on Cloudflare (its DNS). In the dashboard of Cloudflare, under Zero
+    Trust, Networks, Tunnels:
+
+    - Create a tunnel (cloudflared), and run on the machine the commands it shows for Debian, which
+      install `cloudflared` as a service with the token of the tunnel.
+    - Give the tunnel a public hostname: `play.koji-lang.dev`, to the service `http://localhost:8080`.
 
 To update, after a release of Koji or a change here: `git pull` and `sudo deploy/install.sh` with
 the version. The logs: `journalctl -u koji-playground`.
