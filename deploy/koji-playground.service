@@ -1,6 +1,6 @@
 # The playground as a service of systemd, on a machine of its own (deploy/install.sh puts it in
-# /etc/systemd/system). It listens on port 8080, behind Caddy (deploy/Caddyfile), which gives it
-# HTTPS: keep 8080 closed to the outside.
+# /etc/systemd/system). It listens on port 8080, behind Caddy (deploy/Caddyfile) or a Cloudflare
+# Tunnel, which give it HTTPS (see README.md): keep 8080 closed to the outside.
 #
 # The programs run as the user of the service, which owns nothing, and systemd hides from them
 # what they need not see: the homes, the devices, the /tmp, /var/tmp and /dev/shm of the machine
@@ -24,8 +24,7 @@ Environment=KOJIC=/opt/koji/kojic
 Environment=PLAYGROUND_SANDBOX=/opt/koji-playground/sandbox/run.sh
 Environment=PLAYGROUND_STATIC=/opt/koji-playground/static
 Environment=PLAYGROUND_WORK=/tmp/koji-playground
-# One run for each processor of the machine (2 on the Always Free ARM of Oracle), and a queue.
-Environment=PLAYGROUND_RUNS=2
+# As many runs at once as the machine has processors (PLAYGROUND_RUNS to change it), and a queue.
 Environment=PLAYGROUND_QUEUE=8
 
 # What the service and its programs may see and do.
@@ -51,8 +50,9 @@ LockPersonality=yes
 # The sandbox makes a user namespace and a network namespace for each program.
 RestrictNamespaces=user net
 
-# The whole service, programs included, at most: most of the memory of the machine.
-MemoryMax=10G
+# The whole service, programs included, at most: most of the memory of the machine, whatever it
+# has, so that the machine itself always has some.
+MemoryMax=80%
 TasksMax=2048
 
 [Install]
