@@ -235,15 +235,15 @@ function run(serving: Server, body: string): http.Response {
 
     if (code.length() > codeLimit) { return problem(413, `a program has at most ${codeLimit} characters`) }
 
-    // A place among the runs, or in the queue for one, or an answer to try again.
-    immut now = serving.inside.acquire('run')
+    // A place among the runs, or in the queue for one, or an answer to try again: counted in, and
+    // out again when there was none.
+    immut inside = serving.inside.update((count) => count + 1)
 
-    if (now >= given.most + given.queue) {
-        serving.inside.release(now)
+    if (inside > given.most + given.queue) {
+        serving.inside.update((count) => count - 1)
         return problem(503, 'the playground is busy: try again in a moment')
     }
 
-    serving.inside.release(now + 1)
     serving.places.receive()
     immut ran = compiledAndRun(given, code)
     serving.places.send(true)
