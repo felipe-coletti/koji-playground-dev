@@ -330,7 +330,7 @@ function step(given: Settings, name: string, directory: string): Result[int, str
     immut environment = ['PATH': setting('PATH', '/usr/bin:/bin'), 'KOJIC': given.kojic, 'LANG': 'C.UTF-8', 'RUN_SECONDS': `${given.seconds}`, 'NETWORK': given.network]
     immut command: system.Command = { program: given.sandbox, args: [name, directory], input: '', directory: '', environment: environment, cleared: true }
 
-    immut output = match (command.output()) {
+    immut output = match (command.capture()) {
         Ok(found) => found
         Err(error) => return Err(`the server cannot run ${given.sandbox}: ${error}`)
     }
@@ -381,8 +381,8 @@ function answer(ran: Ran): string {
         'status': json.Int(ran.status),
         'stdout': json.String(ran.stdout),
         'stderr': json.String(ran.stderr),
-        'timedOut': json.Bool(ran.timedOut),
-        'cut': json.Bool(ran.cut),
+        'timedOut': json.Boolean(ran.timedOut),
+        'cut': json.Boolean(ran.cut),
     ]
     return json.stringify(json.Object(fields))
 }
@@ -452,7 +452,7 @@ function integer(fields: json.JsonObject, name: string): int {
 
 function flag(fields: json.JsonObject, name: string): boolean {
     return match (fields.get(name)) {
-        Some(Bool(value)) => value
+        Some(Boolean(value)) => value
         _ => panic(`no flag ${name}`)
     }
 }
